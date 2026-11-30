@@ -8,7 +8,7 @@
 | `ENGRAM_SIGNING_SECRET` | Signs sessions, link keys and space tokens; also salts key fingerprints |
 | `ENGRAM_PREVIOUS_SIGNING_SECRET` | Old secret during a rotation, so existing keys keep working. Remove once old keys are replaced |
 | `GROQ_API_KEY`, `ENGRAM_MODEL` | LLM for `/api/chat` |
-| `ENGRAM_EXPAND_MODEL` | Optional: Groq model for recall query expansion (default `llama-3.1-8b-instant`) |
+| `ENGRAM_EXPAND_MODEL` | Optional: Groq model for recall query expansion (default `openai/gpt-oss-20b`). If related-word search stops working, look for `related-word expansion failed` in the Vercel logs: Groq retires models |
 | `MEMWAL_*` | Walrus (MemWal) bridge credentials |
 | `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather (enables the Telegram bot) |
 | `TELEGRAM_WEBHOOK_SECRET` | Random string; Telegram sends it with every webhook call |

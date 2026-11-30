@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, CircleAlert, CircleCheck, Copy, Info, TriangleAlert, X } from 'lucide-react'
 
 /* ── Toasts (replaces window.alert) ── */
@@ -265,21 +266,33 @@ export function Empty({ icon, title, children, action }: { icon: ReactNode; titl
 
 export function Sheet({ open, onClose, title, eyebrow, children, footer }: { open: boolean; onClose: () => void; title: string; eyebrow?: string; children: ReactNode; footer?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
+  // Callers pass a new onClose on most renders. Keep the latest one in a ref so the effect below runs
+  // only when the panel opens or closes; re-running it moved focus away from the field being typed in.
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  })
   useEffect(() => {
     if (!open) return
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current()
     window.addEventListener('keydown', onKey)
-    const t = setTimeout(() => ref.current?.querySelector<HTMLElement>('input,textarea,select,button')?.focus(), 60)
+    // Start in the first field, or on the first button when there is nothing to type.
+    const t = setTimeout(() => {
+      const panel = ref.current
+      ;(panel?.querySelector<HTMLElement>('input,textarea,select') ?? panel?.querySelector<HTMLElement>('button'))?.focus()
+    }, 60)
     return () => {
       document.body.style.overflow = prev
       window.removeEventListener('keydown', onKey)
       clearTimeout(t)
     }
-  }, [open, onClose])
-  if (!open) return null
-  return (
+  }, [open])
+  if (!open || typeof document === 'undefined') return null
+  // Rendered on <body>: inside an animated or transformed page, "fixed" would mean fixed to that page
+  // instead of the screen, which pushed panels (and their buttons) out of view.
+  return createPortal(
     <div className="fixed inset-0 z-[60]" role="dialog" aria-modal="true" aria-label={title}>
       <div className="anim-fade absolute inset-0 bg-[#07040a]/75 backdrop-blur-sm" onClick={onClose} />
       <div
@@ -303,7 +316,8 @@ export function Sheet({ open, onClose, title, eyebrow, children, footer }: { ope
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">{children}</div>
         {footer && <div className="border-t border-line/80 px-5 py-4">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

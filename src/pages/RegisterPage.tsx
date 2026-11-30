@@ -92,7 +92,7 @@ export default function RegisterPage() {
               </li>
               <li className="flex items-center gap-2">
                 <Check size={13} className="text-rose shrink-0" />
-                <span>Walrus on-chain verification & Seal encryption</span>
+                <span>Copies of memories on Walrus, with an id you can check</span>
               </li>
             </ul>
           </div>
@@ -195,7 +195,7 @@ export default function RegisterPage() {
 
       {/* Footer info */}
       <footer className="relative z-10 py-6 text-center text-xs text-faint font-mono">
-        Verifiable decentralized memory infrastructure for autonomous agents.
+        One memory for every AI you use.
       </footer>
     </div>
   )

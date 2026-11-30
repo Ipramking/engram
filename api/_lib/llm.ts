@@ -104,6 +104,8 @@ function offlineExtract(userText: string): { type: MemoryType; text: string }[] 
 }
 
 const expansions = new Map<string, string[]>();
+// Small and fast on Groq. Override with ENGRAM_EXPAND_MODEL.
+const EXPAND_MODEL = "openai/gpt-oss-20b";
 
 /**
  * Related search words for a query, so recall finds memories phrased differently
@@ -114,21 +116,26 @@ export async function expandQueryTerms(query: string): Promise<string[]> {
   if (!key || !llmEnabled()) return [];
   const cached = expansions.get(key);
   if (cached) return cached;
+  const id = process.env.ENGRAM_EXPAND_MODEL ?? EXPAND_MODEL;
   try {
     const { text } = await generateText({
-      // A small non-reasoning model answers in well under a second.
-      model: model(process.env.ENGRAM_EXPAND_MODEL ?? "llama-3.1-8b-instant"),
+      model: model(id),
+      // Reasoning models answer much faster when asked to think only briefly.
+      ...(id.includes("gpt-oss") ? { providerOptions: { groq: { reasoningEffort: "low" } } } : {}),
       system:
-        "You expand search queries for someone's personal work notes. Reply with 5 to 8 lowercase single words or " +
-        "product names a matching note might contain (synonyms, specific tools, related terms), comma-separated, nothing else.",
+        "You expand search queries for someone's personal work notes. Reply with 6 to 12 lowercase single words a matching " +
+        "note might contain: synonyms, specific product names, and common short forms (for example db for database). " +
+        "Comma-separated, nothing else.",
       prompt: key,
-      abortSignal: AbortSignal.timeout(2500),
+      abortSignal: AbortSignal.timeout(4000),
     });
-    const words = Array.from(new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2))).slice(0, 8);
+    const words = Array.from(new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1))).slice(0, 14);
     if (expansions.size > 500) expansions.clear();
     expansions.set(key, words);
     return words;
-  } catch {
+  } catch (err: any) {
+    // Search still works without it, but say why in the logs: a removed model once failed silently.
+    console.warn(`[llm] related-word expansion failed (${id}):`, err?.message || err);
     return [];
   }
 }

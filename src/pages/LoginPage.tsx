@@ -151,7 +151,7 @@ export default function LoginPage() {
 
       {/* Footer info */}
       <footer className="relative z-10 py-6 text-center text-xs text-faint font-mono">
-        Seal-encrypted · Verifiable on Walrus & Sui
+        One memory for every AI you use · copies on Walrus
       </footer>
     </div>
   )

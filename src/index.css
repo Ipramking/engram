@@ -156,7 +156,8 @@ aside::-webkit-scrollbar-thumb {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: none; }
 }
-.step-in { animation: stepIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* "backwards", not "both": a transform held after the animation would trap fixed-position children. */
+.step-in { animation: stepIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 
 .animate-float { animation: float-slow 6s ease-in-out infinite; }
 .caret::after {
