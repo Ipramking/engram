@@ -138,12 +138,12 @@ export default async function handler(req: any, res: any) {
   <div class="card">
     ${badgeHtml}
     <h1>Memory saved</h1>
-    <p style="font-size:13px;color:#9f96b8;margin:0;">This fact is now synced across your phone, laptop, and CLI.</p>
+    <p style="font-size:13px;color:#9f96b8;margin:0;">Every app connected to your Engram can recall it now.</p>
     <div class="mem">
       <span class="type">[${lifecycleResult.type}]</span>
       ${safeHtmlText}
     </div>
-    <button class="btn" onclick="if(window.history.length>1){window.history.back()}else{window.close()}">← Return to Chat</button>
+    <p style="font-size:13px;color:#9f96b8;margin:14px 0 0;">You can close this tab and go back to your chat.</p>
     <a href="/dashboard" style="display:inline-block;margin-top:14px;font-size:12px;color:#9f96b8;text-decoration:none;">Open Engram Dashboard →</a>
   </div>
 </body>
