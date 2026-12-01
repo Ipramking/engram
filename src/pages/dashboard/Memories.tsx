@@ -430,7 +430,9 @@ function AddMemory({
     }
   }, [open, defaultScope, defaultTeam])
 
-  const looksSecret = /(sk-|gsk_|eng_(usr|live)_|AKIA|-----BEGIN|password\s*[:=])/i.test(text)
+  // An early warning while typing; the server's detector (api/_lib/security.ts) is what actually blocks the save.
+  const looksSecret =
+    /(sk-[a-z0-9_-]{8}|gsk_|\b(sk|rk)_(live|test)_|FLWSECK|\bgh[pousr]_|github_pat_|\bnpm_[a-z0-9]{8}|\bhf_[a-z0-9]{8}|GOCSPX-|\bnapi_|eng_(usr|team|live)_[a-z0-9]{8}|AKIA[0-9A-Z]{8}|xox[baprs]-|-----BEGIN|eyJ[a-z0-9_-]{10,}\.eyJ|:\/\/[^\s:/@]+:[^\s@/]{3,}@|password\s*[:=])/i.test(text)
 
   async function save(e: FormEvent) {
     e.preventDefault()

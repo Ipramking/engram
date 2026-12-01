@@ -440,10 +440,11 @@ const ARTICLES: DocArticle[] = [
         </P>
         <H id="secrets">What not to save</H>
         <P>
-          Passwords, API keys and private keys. Engram refuses text that looks like one of these key formats: OpenAI, Anthropic and
-          Groq keys, GitHub tokens, Google and Firebase keys, AWS access keys, Slack tokens, Supabase service keys, Sui wallet keys
-          and PEM private keys. It can't recognise every kind of secret, so keep passwords and other keys out of your memories
-          yourself. Save where a secret lives instead: <i>“The Paystack key is in Vercel env as PAYSTACK_SECRET.”</i>
+          Passwords, API keys and private keys. Engram refuses text that looks like one of these: OpenAI, Anthropic and Groq keys;
+          Stripe, Paystack and Flutterwave secret keys; GitHub, npm, Hugging Face, Slack and Telegram bot tokens; Google, Firebase,
+          AWS, Neon and SendGrid keys; Supabase keys and other JWTs; Engram's own keys; database URLs with a password in them; and
+          private keys (PEM and Sui wallet keys). It can't recognise every kind of secret, so keep passwords and other keys out of
+          your memories yourself. Save where a secret lives instead: <i>“The Paystack key is in Vercel env as PAYSTACK_SECRET.”</i>
         </P>
       </>
     ),

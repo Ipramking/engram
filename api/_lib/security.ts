@@ -4,13 +4,23 @@
 
 const SECRET_PATTERNS: Array<{ name: string; regex: RegExp }> = [
   { name: 'OpenAI / Anthropic / Groq API Key', regex: /\b(sk-[a-zA-Z0-9_-]{20,}|gsk_[a-zA-Z0-9_-]{20,})\b/ },
-  { name: 'GitHub Personal Access Token', regex: /\b(ghp_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{30,})\b/ },
+  { name: 'Stripe or Paystack Secret Key', regex: /\b(sk|rk)_(live|test)_[A-Za-z0-9]{20,}\b/ },
+  { name: 'Flutterwave Secret Key', regex: /\bFLWSECK(_TEST)?-[A-Za-z0-9]{20,}/ },
+  { name: 'GitHub Token', regex: /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/ },
+  { name: 'npm Token', regex: /\bnpm_[A-Za-z0-9]{36}\b/ },
+  { name: 'Hugging Face Token', regex: /\bhf_[A-Za-z0-9]{30,}\b/ },
   { name: 'Google Cloud / Firebase API Key', regex: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+  { name: 'Google OAuth Client Secret', regex: /\bGOCSPX-[A-Za-z0-9_-]{20,}/ },
   { name: 'AWS Access Key ID', regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: 'Neon API Key', regex: /\bnapi_[a-z0-9]{40,}\b/ },
+  { name: 'SendGrid API Key', regex: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/ },
+  { name: 'Telegram Bot Token', regex: /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/ },
+  { name: 'Engram API Key', regex: /\beng_(usr|team|live)_[A-Za-z0-9_.-]{16,}/ },
   { name: 'Sui / Walrus Private Key', regex: /\bsuiprivkey1[a-z0-9]{45,}\b/ },
-  { name: 'PEM Private Key', regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
-  { name: 'Supabase Service Key / Raw JWT', regex: /\b(sbp_[a-zA-Z0-9]{30,}|eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[a-zA-Z0-9_-]{20,}\.[a-zA-Z0-9_-]{20,})\b/ },
+  { name: 'Private Key', regex: /-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----/ },
+  { name: 'Supabase Service Key / JWT', regex: /\b(sbp_[a-zA-Z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/ },
   { name: 'Slack Token', regex: /\bxox[baprs]-[0-9a-zA-Z-]{15,}\b/ },
+  { name: 'Database URL with a password', regex: /\b(postgres(ql)?|mysql|mariadb|mongodb(\+srv)?|redis|rediss|amqps?):\/\/[^\s:/@]+:[^\s@/]{3,}@/ },
 ]
 
 export function scanForSecrets(text: string): { hasSecret: boolean; reason?: string } {
