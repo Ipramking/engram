@@ -32,8 +32,10 @@ export interface AuthApi {
     createUser(attrs: Record<string, unknown>): Promise<{ data: any; error: any }>
     deleteUser(id: string): Promise<{ data: any; error: any }>
     updateUserById(id: string, attrs: Record<string, unknown>): Promise<{ data: any; error: any }>
+    signOut(jwt: string, scope?: 'global' | 'local' | 'others'): Promise<{ data: any; error: any }>
   }
   signInWithPassword(creds: { email: string; password: string }): Promise<{ data: any; error: any }>
+  resetPasswordForEmail(email: string, options?: { redirectTo?: string }): Promise<{ data: any; error: any }>
   getUser(jwt?: string): Promise<{ data: any; error: any }>
 }
 export const authApi = (client: SupabaseClient) => client.auth as unknown as AuthApi

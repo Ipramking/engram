@@ -617,7 +617,7 @@ const ARTICLES: DocArticle[] = [
           items={[
             'Give each app its own key, limit it to read-only or save-only, and revoke it on its own.',
             'Export your memories as Markdown or JSON from the Memories page.',
-            'Change your password, disconnect every app at once, or delete your whole account from the Settings page.',
+            'Change your password, disconnect every app at once, or delete your whole account from the Settings page. Forgot your password? Use Forgot password on the sign-in page and we email you a link to choose a new one.',
             'Delete single memories from the Memories page.',
           ]}
         />

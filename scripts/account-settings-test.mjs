@@ -8,7 +8,7 @@ import http from 'node:http'
 const users = new Map() // email -> { id, email, password }
 const profiles = new Map() // id -> row
 const tokens = new Map() // fake access token -> user id
-const calls = { adminUpdates: [], profileWrites: [] }
+const calls = { adminUpdates: [], profileWrites: [], recover: [], signOuts: [] }
 
 const addUser = (id, email, password, jwt, name) => {
   users.set(email, { id, email, password })
@@ -57,6 +57,18 @@ const server = http.createServer((req, res) => {
       if (body.password) u.password = body.password
       calls.adminUpdates.push({ id: u.id, fields: Object.keys(body) })
       return send(res, 200, userJson(u))
+    }
+    if (url.pathname === '/auth/v1/recover' && req.method === 'POST') {
+      calls.recover.push({ email: body.email, redirectTo: url.searchParams.get('redirect_to') })
+      if (body.email === 'smtp-down@example.org') return send(res, 500, { code: 500, error_code: 'unexpected_failure', msg: 'Error sending recovery email' })
+      return send(res, 200, {}) // GoTrue answers the same for unknown addresses
+    }
+    if (url.pathname === '/auth/v1/logout' && req.method === 'POST') {
+      calls.signOuts.push({ bearer, scope: url.searchParams.get('scope') })
+      const id = tokens.get(bearer)
+      for (const [t, owner] of tokens) if (owner === id) tokens.delete(t) // every session of that user ends
+      res.writeHead(204)
+      return res.end()
     }
     if (url.pathname === '/auth/v1/admin/users' && req.method === 'POST') {
       return send(res, 422, { msg: 'A user with this email address has already been registered', error_code: 'email_exists' })
@@ -229,6 +241,93 @@ await test('creates the profile when the account has none yet', async () => {
   assert.equal(r.status, 200)
   assert.equal(profiles.get('dddddddd-dddd-4ddd-8ddd-dddddddddddd')?.name, 'Nora')
   assert.ok(calls.profileWrites.some((w) => w.id === 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' && w.op === 'insert'))
+})
+
+// Sessions shaped like Supabase's: the amr claim says how the user signed in, and when.
+const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+const fakeJwt = (sub, method, ageSeconds = 60) => {
+  const now = Math.floor(Date.now() / 1000)
+  const claims = { sub, aud: 'authenticated', role: 'authenticated', session_id: crypto.randomUUID(), iat: now - ageSeconds, exp: now + 3600 - ageSeconds, amr: [{ method, timestamp: now - ageSeconds }] }
+  return `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url(claims)}.${'s'.repeat(43)}`
+}
+const MIRA = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+addUser(MIRA, 'mira@example.com', 'mira-password-1', 'jwt-mira', 'mira')
+const issued = (method, age) => {
+  const t = fakeJwt(MIRA, method, age)
+  tokens.set(t, MIRA)
+  return t
+}
+const miraReset = issued('recovery')
+const miraSignedIn = issued('password')
+const miraOldReset = issued('recovery', 2 * 3600)
+const forgot = (email) => call({ url: '/api/auth/forgot-password', body: { email } })
+const reset = (token, password) => call({ url: '/api/auth/reset-password', token, body: { password } })
+
+console.log('\n[7] Forgot password')
+await test('a malformed address is refused before any email is sent', async () => {
+  assert.equal((await forgot('not-an-email')).status, 400)
+  assert.equal(calls.recover.length, 0)
+})
+await test('asks Supabase to email a link that comes back to the reset page', async () => {
+  const r = await forgot('  Mira@Example.com ')
+  assert.equal(r.status, 200)
+  assert.deepEqual(r.json, { ok: true })
+  assert.deepEqual(calls.recover.at(-1), { email: 'mira@example.com', redirectTo: 'https://engram-pearl.vercel.app/reset-password' })
+})
+await test('the answer is identical for unknown addresses and when sending fails', async () => {
+  for (const email of ['nobody@example.com', 'smtp-down@example.org']) {
+    const r = await forgot(email)
+    assert.equal(r.status, 200, email)
+    assert.deepEqual(r.json, { ok: true }, email)
+  }
+})
+await test('three requests per address an hour; the fourth is rate limited', async () => {
+  for (let i = 0; i < 3; i++) assert.equal((await forgot('flood@example.com')).status, 200, `request ${i + 1}`)
+  const r = await forgot('flood@example.com')
+  assert.equal(r.status, 429)
+  assert.equal(r.headers['retry-after'], '3600')
+})
+
+console.log('\n[8] Reset password')
+await test('needs the token from the link', async () => {
+  const r = await reset(null, 'brand-new-pass-1')
+  assert.equal(r.status, 401)
+  assert.equal(r.json.code, 'RESET_LINK_INVALID')
+})
+await test('refuses API keys', async () => {
+  assert.equal((await reset('eng_usr_abcdefghijklmnop', 'brand-new-pass-1')).status, 403)
+})
+await test('rejects a short, oversized or non-text password without touching the account', async () => {
+  for (const p of ['short', 'x'.repeat(129), 12345678]) assert.equal((await reset(miraReset, p)).status, 400, String(p))
+  assert.equal(users.get('mira@example.com').password, 'mira-password-1')
+})
+await test('a link Supabase does not recognise (expired, made up) is reported as expired', async () => {
+  const r = await reset(fakeJwt(MIRA, 'recovery'), 'brand-new-pass-1')
+  assert.equal(r.status, 401)
+  assert.equal(r.json.code, 'RESET_LINK_INVALID')
+})
+await test('an ordinary signed-in session cannot skip the current password', async () => {
+  const r = await reset(miraSignedIn, 'brand-new-pass-1')
+  assert.equal(r.status, 403)
+  assert.equal(r.json.code, 'NOT_A_RESET_LINK')
+  assert.equal(users.get('mira@example.com').password, 'mira-password-1')
+})
+await test('a reset session older than an hour is refused', async () => {
+  assert.equal((await reset(miraOldReset, 'brand-new-pass-1')).status, 403)
+  assert.equal(users.get('mira@example.com').password, 'mira-password-1')
+})
+await test('the link sets the new password, then signs the account out everywhere', async () => {
+  const before = calls.adminUpdates.length
+  const r = await reset(miraReset, 'brand-new-pass-1')
+  assert.equal(r.status, 200)
+  assert.equal(users.get('mira@example.com').password, 'brand-new-pass-1')
+  assert.deepEqual(calls.adminUpdates.slice(before), [{ id: MIRA, fields: ['password'] }])
+  assert.deepEqual(calls.signOuts.at(-1), { bearer: miraReset, scope: 'global' })
+  assert.equal((await saveProfile('jwt-mira', { name: 'Mira' })).status, 401, 'older sessions should be signed out')
+})
+await test('the same link cannot be used twice', async () => {
+  assert.equal((await reset(miraReset, 'another-pass-22')).status, 401)
+  assert.equal(users.get('mira@example.com').password, 'brand-new-pass-1')
 })
 
 console.log(`\nTotal tests: ${passed + failed} | Passed: ${passed} | Failed: ${failed}`)

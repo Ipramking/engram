@@ -101,6 +101,9 @@ export default function LoginPage() {
                 <label className="block text-xs font-mono tracking-wider text-mut uppercase">
                   Password
                 </label>
+                <Link to="/forgot-password" className="text-xs text-mut transition hover:text-rose">
+                  Forgot password?
+                </Link>
               </div>
               <div className="relative">
                 <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-faint" />

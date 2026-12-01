@@ -5,6 +5,23 @@ import { signSession } from './_lib/token.js'
 import { allowShared, clientIp, tooMany } from './_lib/ratelimit.js'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const APP_URL = process.env.ENGRAM_MCP_HOST || 'https://engram-pearl.vercel.app'
+
+/**
+ * True when a Supabase access token came from an emailed link (password recovery or a one-time
+ * code) within the last hour. Only read after Supabase has accepted the token, so the claims are genuine.
+ */
+function fromEmailLink(token: string): boolean {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))
+    const now = Date.now() / 1000
+    return (claims.amr || []).some(
+      (a: any) => ['recovery', 'otp', 'magiclink'].includes(a?.method) && now - Number(a.timestamp) < 3600,
+    )
+  } catch {
+    return false
+  }
+}
 
 export default async function handler(req: any, res: any) {
   const rawUrl = req.url || ''
@@ -178,6 +195,64 @@ export default async function handler(req: any, res: any) {
         console.error('[api/auth] delete-account failed:', error.message)
         return res.status(500).json({ error: 'Could not delete the account. Try again or contact us.' })
       }
+      return res.status(200).json({ ok: true })
+    }
+
+    // ── Forgot password: email a reset link. The answer is the same whether or not the account exists. ──
+    if (path.endsWith('/forgot-password') && method === 'POST') {
+      const email = String(req.body?.email || '').trim().toLowerCase()
+      if (email.length > 254 || !EMAIL_RE.test(email)) {
+        return res.status(400).json({ error: 'Enter a valid email address.' })
+      }
+      if (
+        !(await allowShared(`forgot-ip:${clientIp(req)}`, 10, 60 * 60 * 1000)) ||
+        !(await allowShared(`forgot:${email}`, 3, 60 * 60 * 1000))
+      ) {
+        return tooMany(res, 'Too many reset requests. Wait an hour and try again.', 3600)
+      }
+      const anon = getSupabaseAuth()
+      if (!anon) return res.status(503).json({ error: 'Password reset is unavailable right now. Try again later.' })
+      const { error } = await authApi(anon).resetPasswordForEmail(email, { redirectTo: `${APP_URL}/reset-password` })
+      // Logged, never shown: an error here must not reveal whether the account exists.
+      if (error) console.error('[api/auth] reset email not sent:', error.status, error.message)
+      return res.status(200).json({ ok: true })
+    }
+
+    // ── Reset password: only with the session from that email's link, then sign out everywhere ──
+    if (path.endsWith('/reset-password') && method === 'POST') {
+      if (isMachineToken(req)) return res.status(403).json({ error: 'Open the link in the reset email to choose a new password.' })
+      const token = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim()
+      const password = req.body?.password
+      if (!token) {
+        return res.status(401).json({ error: 'This reset link is incomplete. Ask for a new one.', code: 'RESET_LINK_INVALID' })
+      }
+      if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+        return res.status(400).json({ error: 'Use a new password of 8 to 128 characters.' })
+      }
+      if (!(await allowShared(`reset-ip:${clientIp(req)}`, 20, 15 * 60 * 1000))) {
+        return tooMany(res, 'Too many attempts. Wait 15 minutes and try again.', 900)
+      }
+      const anon = getSupabaseAuth()
+      const admin = getSupabaseAdmin()
+      if (!anon || !admin) return res.status(503).json({ error: 'Password reset is unavailable right now. Try again later.' })
+      const { data, error } = await authApi(anon).getUser(token)
+      if (error || !data?.user?.id) {
+        return res.status(401).json({ error: 'This reset link has expired or was already used. Ask for a new one.', code: 'RESET_LINK_INVALID' })
+      }
+      if (!fromEmailLink(token)) {
+        return res.status(403).json({
+          error: 'Open the link in the reset email to choose a new password, or change it in Settings with your current one.',
+          code: 'NOT_A_RESET_LINK',
+        })
+      }
+      const { error: updateError } = await authApi(admin).admin.updateUserById(data.user.id, { password })
+      if (updateError) {
+        console.error('[api/auth] reset-password failed:', updateError.message)
+        return res.status(500).json({ error: 'Could not set the new password. Try again.' })
+      }
+      // Anyone who knew the old password loses their sign-in too.
+      const { error: signOutError } = await authApi(admin).admin.signOut(token, 'global')
+      if (signOutError) console.error('[api/auth] sign-out after reset failed:', signOutError.message)
       return res.status(200).json({ ok: true })
     }
 

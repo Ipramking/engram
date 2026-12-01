@@ -14,6 +14,8 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage.tsx'))
 const OAuthPage = lazy(() => import('./pages/OAuthPage.tsx'))
 const SharePage = lazy(() => import('./pages/SharePage.tsx'))
 const LegalPage = lazy(() => import('./pages/LegalPage.tsx'))
+const ForgotPasswordPage = lazy(() => import('./pages/PasswordResetPages.tsx').then((m) => ({ default: m.ForgotPasswordPage })))
+const ResetPasswordPage = lazy(() => import('./pages/PasswordResetPages.tsx').then((m) => ({ default: m.ResetPasswordPage })))
 
 // Installable app (needed for the Android share target). Network-first, caches nothing.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
@@ -37,6 +39,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/setup/token" element={<Navigate to="/dashboard?tab=keys" replace />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/oauth/authorize" element={<OAuthPage />} />
               <Route path="/share" element={<SharePage />} />
