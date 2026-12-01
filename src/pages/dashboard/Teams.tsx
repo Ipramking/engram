@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Plus, UserPlus, Users } from 'lucide-react'
+import { LogOut, Plus, Trash2, UserMinus, UserPlus, Users } from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
 import type { Dashboard } from './data'
 import type { Team, TeamMember } from './types'
-import { Button, Empty, Field, PageHeader, Panel, Sheet, Skeleton, Steps, fmtDate, inputCls, useToast } from './ui'
+import { Button, Confirm, Empty, Field, PageHeader, Panel, Sheet, Skeleton, Steps, fmtDate, inputCls, useToast } from './ui'
 
 const FREE_SEATS = 3
 
 export function Teams({ d, onCreateKey }: { d: Dashboard; onCreateKey: () => void }) {
   const toast = useToast()
+  const { user } = useAuth()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [members, setMembers] = useState<TeamMember[]>([])
   const [membersLoading, setMembersLoading] = useState(false)
@@ -16,10 +18,40 @@ export function Teams({ d, onCreateKey }: { d: Dashboard; onCreateKey: () => voi
   const [email, setEmail] = useState('')
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
+  const [removing, setRemoving] = useState<TeamMember | null>(null)
+  const [leaving, setLeaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   const team: Team | undefined = d.teams.find((t) => t.id === selectedId) || d.teams[0]
   const seats = d.usage?.teams.find((t) => t.teamId === team?.id)?.maxMembers || FREE_SEATS
   const full = members.length >= seats
+  const myRole = team?.role || members.find((m) => m.user_id && m.user_id === user?.id)?.role || 'member'
+  const canInvite = myRole === 'owner' || myRole === 'admin'
+  const canRemove = (m: TeamMember) =>
+    m.role !== 'owner' && m.user_id !== user?.id && (myRole === 'owner' || (myRole === 'admin' && m.role === 'member'))
+
+  async function remove() {
+    if (!team || !removing) return
+    setBusy(true)
+    const r = await d.removeMember(team.id, removing.id)
+    setBusy(false)
+    if (!r.ok) return toast(r.error, 'error')
+    toast(`Removed ${removing.email} from ${team.name}.`)
+    setRemoving(null)
+    setMembers(await d.loadMembers(team.id))
+  }
+
+  async function leave() {
+    if (!team) return
+    setBusy(true)
+    const r = await d.leaveTeam(team.id)
+    setBusy(false)
+    if (!r.ok) return toast(r.error, 'error')
+    toast(`You left ${team.name}.`)
+    setLeaving(false)
+    setSelectedId(null)
+  }
 
   useEffect(() => {
     if (!team) return
@@ -131,12 +163,18 @@ export function Teams({ d, onCreateKey }: { d: Dashboard; onCreateKey: () => voi
                 ) : (
                   <ul className="space-y-2">
                     {members.map((m) => (
-                      <MemberRow key={m.id} member={m} />
+                      <MemberRow
+                        key={m.id}
+                        member={m}
+                        you={Boolean(m.user_id && m.user_id === user?.id)}
+                        onRemove={canRemove(m) ? () => setRemoving(m) : undefined}
+                      />
                     ))}
                   </ul>
                 )}
               </div>
 
+              {canInvite ? (
               <form onSubmit={invite} className="mt-6 border-t border-line/70 pt-5">
                 <Field
                   label="Add a teammate"
@@ -159,6 +197,9 @@ export function Teams({ d, onCreateKey }: { d: Dashboard; onCreateKey: () => voi
                 </Field>
                 {inviteError && <p className="mt-2 text-[13px] text-rose">{inviteError}</p>}
               </form>
+              ) : (
+                <p className="mt-6 border-t border-line/70 pt-5 text-[13px] text-mut">Only the team owner or an admin can add people.</p>
+              )}
 
               <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-line/70 bg-bg/35 p-4 sm:flex-row sm:items-center">
                 <p className="flex-1 text-[13px] leading-relaxed text-mut">
@@ -168,17 +209,121 @@ export function Teams({ d, onCreateKey }: { d: Dashboard; onCreateKey: () => voi
                   Create team key
                 </Button>
               </div>
+
+              <div className="mt-6 flex flex-col gap-3 border-t border-line/70 pt-5 sm:flex-row sm:items-center">
+                <p className="flex-1 text-[12.5px] leading-relaxed text-faint">
+                  {myRole === 'owner'
+                    ? 'Deleting the team removes its members, team keys and team memories for everyone.'
+                    : 'Leaving stops your team keys for this team. Memories you saved stay with the team.'}
+                </p>
+                {myRole === 'owner' ? (
+                  <Button size="sm" variant="danger" onClick={() => setDeleting(true)}>
+                    <Trash2 size={13} /> Delete team
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
+                    <LogOut size={13} /> Leave team
+                  </Button>
+                )}
+              </div>
             </Panel>
           )}
         </div>
       )}
 
       <CreateTeam open={creating} onClose={() => setCreating(false)} d={d} onCreated={(t) => setSelectedId(t.id)} />
+
+      <Confirm
+        open={Boolean(removing)}
+        title={`Remove ${removing?.email ?? ''}?`}
+        confirmLabel="Remove"
+        busy={busy}
+        onConfirm={remove}
+        onClose={() => setRemoving(null)}
+      >
+        They lose access to {team?.name}'s memory straight away and their team keys stop working. Memories they saved stay with the
+        team. You can add them again later.
+      </Confirm>
+
+      <Confirm
+        open={leaving}
+        title={`Leave ${team?.name ?? 'this team'}?`}
+        confirmLabel="Leave team"
+        busy={busy}
+        onConfirm={leave}
+        onClose={() => setLeaving(false)}
+      >
+        You lose access to the team's memory and your keys for this team stop working. Memories you saved stay with the team. An owner
+        or admin can add you again.
+      </Confirm>
+
+      {team && <DeleteTeam open={deleting} onClose={() => setDeleting(false)} d={d} team={team} onDeleted={() => setSelectedId(null)} />}
     </div>
   )
 }
 
-export function MemberRow({ member: m }: { member: TeamMember }) {
+function DeleteTeam({ open, onClose, d, team, onDeleted }: { open: boolean; onClose: () => void; d: Dashboard; team: Team; onDeleted: () => void }) {
+  const toast = useToast()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (open) {
+      setName('')
+      setError(null)
+    }
+  }, [open])
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (name !== team.name || busy) return
+    setBusy(true)
+    setError(null)
+    const r = await d.deleteTeam(team.id, name)
+    setBusy(false)
+    if (!r.ok) return setError(r.error)
+    toast(`Deleted ${team.name}.`)
+    onClose()
+    onDeleted()
+  }
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      eyebrow="Delete team"
+      title="This can't be undone"
+      footer={
+        <div className="flex gap-2">
+          <Button className="flex-1" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button className="flex-1" variant="danger" type="submit" form="delete-team" disabled={busy || name !== team.name}>
+            {busy ? 'Deleting…' : 'Delete team'}
+          </Button>
+        </div>
+      }
+    >
+      <form id="delete-team" onSubmit={submit} className="space-y-4">
+        <p className="text-[13.5px] leading-relaxed text-mut">
+          Deletes <b className="font-medium text-txt">{team.name}</b>, its team memories and every team key. Everyone in the team loses
+          access straight away. Export the team's memories first (Memories → Team → Export) if you want a copy.
+        </p>
+        <Field label={`Type ${team.name} to confirm`}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={team.name} aria-label="Team name" className={`${inputCls} font-mono`} />
+        </Field>
+        {error && (
+          <p role="alert" className="text-[13px] text-rose">
+            {error}
+          </p>
+        )}
+      </form>
+    </Sheet>
+  )
+}
+
+export function MemberRow({ member: m, you = false, onRemove }: { member: TeamMember; you?: boolean; onRemove?: () => void }) {
   return (
     <li className="flex items-center justify-between gap-3 rounded-2xl border border-line/70 bg-bg/35 px-4 py-3">
       <div className="flex min-w-0 items-center gap-3">
@@ -186,11 +331,21 @@ export function MemberRow({ member: m }: { member: TeamMember }) {
           {m.email?.[0] ?? '?'}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-[13.5px] text-txt">{m.email}</p>
+          <p className="truncate text-[13.5px] text-txt">
+            {m.email}
+            {you && <span className="ml-2 font-mono text-[10.5px] uppercase tracking-wider text-rose">you</span>}
+          </p>
           <p className="text-[11.5px] text-faint">Joined {fmtDate(m.joined_at ?? m.created_at)}</p>
         </div>
       </div>
-      <span className="shrink-0 font-mono text-[10.5px] uppercase tracking-wider text-mut">{m.role}</span>
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="font-mono text-[10.5px] uppercase tracking-wider text-mut">{m.role}</span>
+        {onRemove && (
+          <Button size="sm" variant="ghost" onClick={onRemove} aria-label={`Remove ${m.email}`}>
+            <UserMinus size={13} /> Remove
+          </Button>
+        )}
+      </div>
     </li>
   )
 }

@@ -46,6 +46,17 @@ test('renders rows with no date or no email without throwing', () => {
   renderToString(h('ul', null, h(MemberRow, { member: { id: 'm3', role: 'member' } })))
 })
 
+test('shows a Remove button only when removal is allowed, and marks your own row', () => {
+  const row = { id: 'm4', email: 'bola@kora.example', role: 'member', joined_at: '2026-11-01T10:00:00Z' }
+  const withRemove = text(renderToString(h('ul', null, h(MemberRow, { member: row, onRemove: () => {} }))))
+  assert.match(withRemove, /Remove/)
+  const plain = text(renderToString(h('ul', null, h(MemberRow, { member: row }))))
+  assert.doesNotMatch(plain, /Remove/)
+  const mine = text(renderToString(h('ul', null, h(MemberRow, { member: { ...row, role: 'owner' }, you: true }))))
+  assert.match(mine, /you/)
+  assert.doesNotMatch(mine, /Remove/)
+})
+
 console.log('\n[3] Error boundary')
 test('turns a render error into a visible message instead of a blank page', () => {
   assert.deepEqual(ErrorBoundary.getDerivedStateFromError(new Error('boom')).error.message, 'boom')

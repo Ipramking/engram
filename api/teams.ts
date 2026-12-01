@@ -1,5 +1,5 @@
 import { getUserFromRequest, isMachineToken } from './_lib/auth.js'
-import { createTeam, listTeams, listTeamMembers, isTeamMember, addTeamMember } from './_lib/db.js'
+import { createTeam, listTeams, listTeamMembers, isTeamMember, addTeamMember, removeTeamMember, leaveTeam, deleteTeam, TeamError } from './_lib/db.js'
 
 export default async function handler(req: any, res: any) {
   const method = req.method
@@ -23,6 +23,48 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
+    // These come before "create", which accepts any other POST.
+    const action = String(req.body?.action || querySubpath || '')
+    const teamId = String(req.body?.teamId || '')
+    const fail = (e: any) => {
+      if (e instanceof TeamError) return res.status(e.status).json({ error: e.message })
+      throw e
+    }
+
+    // ── Remove a member (owner, or admin removing a member) ──
+    if (method === 'POST' && action === 'remove') {
+      const memberId = String(req.body?.memberId || '')
+      if (!teamId || !memberId) return res.status(400).json({ error: 'teamId and memberId are required.' })
+      try {
+        const r = await removeTeamMember({ teamId, requesterId: user.id, memberId })
+        return res.status(200).json({ ok: true, ...r })
+      } catch (e) {
+        return fail(e)
+      }
+    }
+
+    // ── Leave a team ──
+    if (method === 'POST' && action === 'leave') {
+      if (!teamId) return res.status(400).json({ error: 'teamId is required.' })
+      try {
+        await leaveTeam(teamId, user.id)
+        return res.status(200).json({ ok: true })
+      } catch (e) {
+        return fail(e)
+      }
+    }
+
+    // ── Delete a team (owner only; the team name must be typed to confirm) ──
+    if (method === 'POST' && action === 'delete') {
+      if (!teamId) return res.status(400).json({ error: 'teamId is required.' })
+      try {
+        const r = await deleteTeam({ teamId, requesterId: user.id, confirmName: String(req.body?.confirm || '') })
+        return res.status(200).json({ ok: true, ...r })
+      } catch (e) {
+        return fail(e)
+      }
+    }
+
     // ── Create Team ──
     if (method === 'POST' && req.body?.action !== 'invite' && (path.endsWith('/create') || !path.includes('/invite'))) {
       const { name } = req.body || {}

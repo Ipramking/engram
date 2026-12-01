@@ -1,7 +1,8 @@
 import type { ChatMsg, Memory, Scope } from '../types'
 
+// `?.` so this module also loads outside Vite (Node tests), where import.meta.env doesn't exist.
 const INSPECTOR_BASE =
-  import.meta.env.VITE_INSPECTOR_BASE ?? 'https://walruscan.com/mainnet/blob/'
+  import.meta.env?.VITE_INSPECTOR_BASE ?? 'https://walruscan.com/mainnet/blob/'
 
 export async function safeJson<T = any>(res: Response): Promise<T> {
   const text = await res.text().catch(() => '')

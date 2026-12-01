@@ -399,17 +399,104 @@ export async function addTeamMember(opts: {
     }).select().single()
     if (!error && data) return data
   }
+  const invitee = [...memProfiles.values()].find((p) => p.email?.toLowerCase() === opts.email.toLowerCase())
   const newMember = {
     id: memberId,
     team_id: opts.teamId,
+    user_id: invitee?.id || null,
     email: opts.email.toLowerCase(),
     role,
     status: 'active',
+    joined_at: new Date().toISOString(),
   }
   const list = memTeamMembers.get(opts.teamId) || []
   list.push(newMember)
   memTeamMembers.set(opts.teamId, list)
   return newMember
+}
+
+/** An error the API can turn into an HTTP status. */
+export class TeamError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message)
+  }
+}
+
+/** Revokes a person's keys for one team, so a removed member's apps lose access with them. */
+async function revokeTeamKeys(teamId: string, userId: string | null | undefined) {
+  if (!userId) return
+  const supabase = getSupabaseAdmin()
+  if (supabase) {
+    await supabase.from('api_keys').update({ is_active: false }).eq('team_id', teamId).eq('user_id', userId)
+    return
+  }
+  for (const k of memApiKeys.values()) if (k.team_id === teamId && k.user_id === userId) k.is_active = false
+}
+
+async function deleteMemberRow(teamId: string, memberId: string) {
+  const supabase = getSupabaseAdmin()
+  if (supabase) {
+    const { error } = await supabase.from('team_members').delete().eq('id', memberId).eq('team_id', teamId)
+    if (error) throw new TeamError('Could not update the team. Try again.', 500)
+    return
+  }
+  memTeamMembers.set(teamId, (memTeamMembers.get(teamId) || []).filter((m) => m.id !== memberId))
+}
+
+/**
+ * Removes someone from a team. Owners can remove anyone but themselves, admins can remove members,
+ * and anyone but the owner can remove themselves (leaving). Their keys for the team are revoked.
+ */
+export async function removeTeamMember(opts: { teamId: string; requesterId: string; memberId: string }) {
+  const members = await listTeamMembers(opts.teamId)
+  const requester = members.find((m: any) => m.user_id === opts.requesterId && m.status === 'active')
+  if (!requester) throw new TeamError('You are not a member of this team.', 403)
+  const target = members.find((m: any) => m.id === opts.memberId)
+  if (!target) throw new TeamError('That person is not in this team.', 404)
+  if (target.role === 'owner') throw new TeamError("The team owner can't be removed. Delete the team instead.", 403)
+  const self = target.id === requester.id
+  const allowed = self || requester.role === 'owner' || (requester.role === 'admin' && target.role === 'member')
+  if (!allowed) throw new TeamError('Only the team owner, or an admin removing a member, can do that.', 403)
+  await deleteMemberRow(opts.teamId, target.id)
+  await revokeTeamKeys(opts.teamId, target.user_id)
+  return { removed: target.email as string, self }
+}
+
+/** Leaves a team (anyone but the owner). */
+export async function leaveTeam(teamId: string, userId: string) {
+  const members = await listTeamMembers(teamId)
+  const me = members.find((m: any) => m.user_id === userId)
+  if (!me) throw new TeamError('You are not a member of this team.', 403)
+  if (me.role === 'owner') throw new TeamError("Owners can't leave their own team. Delete the team instead.", 403)
+  return removeTeamMember({ teamId, requesterId: userId, memberId: me.id })
+}
+
+/**
+ * Deletes a team and everything in it: members, team keys and team memories (database cascades).
+ * Owner only, and the team's name must be typed to confirm.
+ */
+export async function deleteTeam(opts: { teamId: string; requesterId: string; confirmName: string }) {
+  const supabase = getSupabaseAdmin()
+  const team = supabase
+    ? (await supabase.from('teams').select('id, name, owner_id').eq('id', opts.teamId).maybeSingle()).data
+    : memTeams.get(opts.teamId)
+  if (!team) throw new TeamError('Team not found.', 404)
+  if (team.owner_id !== opts.requesterId) throw new TeamError('Only the team owner can delete the team.', 403)
+  if (String(opts.confirmName || '').trim() !== team.name) throw new TeamError('Type the team name exactly to confirm.', 400)
+  if (supabase) {
+    // Usage counters aren't linked by foreign key; everything else cascades from the team row.
+    await supabase.from('usage_daily').delete().eq('entity_type', 'team').eq('entity_id', opts.teamId)
+    const { error } = await supabase.from('teams').delete().eq('id', opts.teamId)
+    if (error) throw new TeamError('Could not delete the team. Try again.', 500)
+  } else {
+    memTeams.delete(opts.teamId)
+    memTeamMembers.delete(opts.teamId)
+    for (const k of memApiKeys.values()) if (k.team_id === opts.teamId) k.is_active = false
+  }
+  return { deleted: team.name as string }
 }
 
 export async function getUsage(entityType: string, entityId: string, dateStr: string = getTodayStr()) {

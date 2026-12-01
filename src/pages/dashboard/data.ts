@@ -175,6 +175,23 @@ export function useDashboard(authToken: string | null) {
     return r.ok ? { ok: true as const } : { ok: false as const, error: r.data?.error || 'Could not send the invite.' }
   }
 
+  async function removeMember(teamId: string, memberId: string) {
+    const r = await call('/api/teams?action=remove', { method: 'POST', body: JSON.stringify({ action: 'remove', teamId, memberId }) })
+    return r.ok ? { ok: true as const } : { ok: false as const, error: (r.data?.error as string) || 'Could not remove them.' }
+  }
+
+  async function leaveTeam(teamId: string) {
+    const r = await call('/api/teams?action=leave', { method: 'POST', body: JSON.stringify({ action: 'leave', teamId }) })
+    if (r.ok) await refresh()
+    return r.ok ? { ok: true as const } : { ok: false as const, error: (r.data?.error as string) || 'Could not leave the team.' }
+  }
+
+  async function deleteTeam(teamId: string, confirm: string) {
+    const r = await call('/api/teams?action=delete', { method: 'POST', body: JSON.stringify({ action: 'delete', teamId, confirm }) })
+    if (r.ok) await refresh()
+    return r.ok ? { ok: true as const } : { ok: false as const, error: (r.data?.error as string) || 'Could not delete the team.' }
+  }
+
   async function listMemories(params: { scope: Scope; teamId?: string; type: string; includeSuperseded: boolean; search: string }) {
     const qs = new URLSearchParams({
       scope: params.scope,
@@ -317,6 +334,9 @@ export function useDashboard(authToken: string | null) {
     createTeam,
     loadMembers,
     invite,
+    removeMember,
+    leaveTeam,
+    deleteTeam,
     listMemories,
     exportMemories,
     saveMemory,

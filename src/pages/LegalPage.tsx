@@ -3,12 +3,12 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Nav, Footer } from '../components/Chrome'
 
-// Operator details shown in both documents. Fill CONTACT_EMAIL before launch.
+// Operator details shown in both documents.
 const OPERATOR = 'Engram'
 const SITE = 'engram-pearl.vercel.app'
-const CONTACT_EMAIL = ''
+const CONTACT_EMAIL = 'inioluwafrenzy@gmail.com'
 const GOVERNING_LAW = 'the laws of the Federal Republic of Nigeria'
-const EFFECTIVE = '12 November 2026'
+const EFFECTIVE = '1 December 2026'
 
 const contact = CONTACT_EMAIL ? (
   <a className="text-rose underline-offset-2 hover:underline" href={`mailto:${CONTACT_EMAIL}`}>

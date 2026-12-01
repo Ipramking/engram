@@ -18,6 +18,8 @@ export interface Team {
   name: string
   created_at: string
   plan_tier?: string
+  /** The signed-in person's role in this team. */
+  role?: string
 }
 
 /** A row of team_members as the API returns it (joined_at is the column; created_at is not there). */
