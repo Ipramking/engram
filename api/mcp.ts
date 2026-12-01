@@ -22,6 +22,10 @@ import {
 
 const KEYS_URL = "https://engram-pearl.vercel.app/dashboard?tab=keys";
 const HOST = (globalThis as any).process?.env?.ENGRAM_MCP_HOST || "https://engram-pearl.vercel.app";
+/** MCP protocol versions this server speaks, newest first. */
+const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const SERVER_VERSION = "2.5.0";
+const MAX_BATCH = 10;
 
 /** 401 that tells MCP clients where to sign in (OAuth protected-resource metadata, RFC 9728). */
 function unauthorized(res: any) {
@@ -303,24 +307,39 @@ export default async function handler(req: any, res: any) {
     });
   }
 
+  // After initialize, 2025-06-18 clients repeat the agreed version in this header; refuse ones we don't speak.
+  const headerVersion = String(req.headers?.["mcp-protocol-version"] || "");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(headerVersion) && !SUPPORTED_PROTOCOL_VERSIONS.includes(headerVersion)) {
+    return res.status(400).json({
+      jsonrpc: "2.0",
+      error: { code: -32600, message: `Unsupported MCP protocol version ${headerVersion}. Supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")}` },
+      id: null,
+    });
+  }
+
   const handleSingleRpc = async (msg: any) => {
-    if (!msg || typeof msg !== "object") return null;
+    // A response from the client (we never send requests to it) needs no reply.
+    if (msg && typeof msg === "object" && !("method" in msg) && ("result" in msg || "error" in msg)) return null;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+      return { jsonrpc: "2.0", id: msg?.id ?? null, error: { code: -32600, message: "Invalid Request: expected a JSON-RPC 2.0 message with a method." } };
+    }
     const { id, method, params } = msg;
 
+    // Notifications carry no id and must never be answered, whatever their method.
+    if (id === undefined) return null;
+
     if (method === "initialize") {
+      // Answer with the client's version when we speak it, otherwise with our newest one.
+      const requested = String(params?.protocolVersion || "");
       return {
         jsonrpc: "2.0",
         id,
         result: {
-          protocolVersion: params?.protocolVersion || "2024-11-05",
+          protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "engram-mcp", version: "1.0.0" },
+          serverInfo: { name: "engram-mcp", version: SERVER_VERSION },
         },
       };
-    }
-
-    if (method === "notifications/initialized" || method === "notifications/cancelled") {
-      return null;
     }
 
     if (method === "ping") {
@@ -792,7 +811,15 @@ export default async function handler(req: any, res: any) {
     };
   };
 
+  // Batches (allowed before 2025-06-18) are accepted, but kept small so one request can't fan out.
   if (Array.isArray(req.body)) {
+    if (req.body.length === 0 || req.body.length > MAX_BATCH) {
+      return res.status(400).json({
+        jsonrpc: "2.0",
+        error: { code: -32600, message: req.body.length ? `Batches are limited to ${MAX_BATCH} messages.` : "Invalid Request: empty batch." },
+        id: null,
+      });
+    }
     const responses = (await Promise.all(req.body.map(handleSingleRpc))).filter(Boolean);
     if (responses.length === 0) return res.status(202).end();
     return res.status(200).json(responses);
