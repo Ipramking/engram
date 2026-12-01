@@ -31,18 +31,24 @@ function backupAndWrite(path, text) {
   writeFileSync(path, text)
 }
 
-function jsonClient(name, path, key = 'mcpServers', entry = server) {
+// Why an existing Engram entry needs replacing (shown to the user), or true when it's fine.
+const KEY_INSIDE = 'it has a key inside'
+const WIN_NPX = "Windows apps can't start npx directly"
+function entryState(text) {
+  if (/--key=|token=|mcp-remote|engram-walrus@0\.1/.test(text)) return KEY_INSIDE
+  if (isWin && /"command":\s*"npx"/.test(text)) return WIN_NPX
+  return true
+}
+
+function jsonClient(name, path, key = 'mcpServers', entry = server, present = () => existsSync(dirname(path))) {
   return {
     name,
     path,
-    present() {
-      return existsSync(dirname(path))
-    },
+    present,
     configured() {
       try {
         const e = readJson(path)?.[key]?.engram
-        if (!e) return false
-        return /--key=|token=|mcp-remote|engram-walrus@0.1/.test(JSON.stringify(e)) ? 'stale' : true
+        return e ? entryState(JSON.stringify(e)) : false
       } catch {
         return false
       }
@@ -64,6 +70,24 @@ function hasCommand(cmd) {
   }
 }
 
+// Claude Code keeps user-wide servers at the top of ~/.claude.json and folder-only ("local") ones
+// under projects[folder]; a folder entry wins over the user-wide one. Read here, changed only
+// through `claude mcp` commands. Older dashboard instructions created folder entries with a key.
+function claudeConfig() {
+  try {
+    const cfg = readJson(join(home, '.claude.json'))
+    const folders = Object.entries(cfg.projects || {})
+      .filter(([, p]) => p?.mcpServers?.engram)
+      .map(([dir, p]) => ({ dir, state: entryState(JSON.stringify(p.mcpServers.engram)) }))
+    return { user: cfg.mcpServers?.engram, folders }
+  } catch {
+    return null
+  }
+}
+
+// Codex keeps TOML: the [mcp_servers.engram] table plus any [mcp_servers.engram.*] sub-tables.
+const CODEX_BLOCK = /^\[mcp_servers\.engram(?:\.[^\]\r\n]+)?\][^\n]*\n?(?:(?!\[)[^\n]*\n?)*/gm
+
 function clients() {
   return [
     {
@@ -71,23 +95,38 @@ function clients() {
       path: 'claude mcp (user scope)',
       present: () => hasCommand('claude'),
       configured() {
+        const cfg = claudeConfig()
+        if (cfg) return cfg.user ? entryState(JSON.stringify(cfg.user)) : false
         try {
           const out = execSync('claude mcp get engram', { stdio: ['ignore', 'pipe', 'ignore'] }).toString()
-          return /--key=|token=|engram-walrus@0.1/.test(out) ? 'stale' : true
+          return entryState(out.replace(/^\s*Command:\s*(\S+)\s*$/m, '"command": "$1"'))
         } catch {
           return false
         }
       },
       apply() {
-        if (this.configured()) execSync('claude mcp remove engram -s user', { stdio: 'ignore' })
-        execSync('claude mcp add engram -s user -- npx -y engram-walrus', { stdio: 'inherit' })
+        // Clear this folder's entry too, or it would keep winning over the new user-wide one.
+        for (const scope of ['local', 'user']) {
+          try {
+            execSync(`claude mcp remove engram -s ${scope}`, { stdio: 'ignore' })
+          } catch {
+            /* nothing there */
+          }
+        }
+        execSync(`claude mcp add engram -s user -- ${[server.command, ...server.args].join(' ')}`, { stdio: 'inherit' })
       },
     },
     jsonClient('Claude Desktop', join(userConfigDir, 'Claude', 'claude_desktop_config.json')),
     jsonClient('Cursor', join(home, '.cursor', 'mcp.json')),
     jsonClient('VS Code', join(userConfigDir, 'Code', 'User', 'mcp.json'), 'servers', { type: 'stdio', ...server }),
     jsonClient('Windsurf', join(home, '.codeium', 'windsurf', 'mcp_config.json')),
-    jsonClient('Gemini CLI', join(home, '.gemini', 'settings.json'), 'mcpServers', { command: 'npx', args: ['-y', 'engram-walrus'] }),
+    jsonClient('Antigravity', join(home, '.gemini', 'config', 'mcp_config.json'), 'mcpServers', server, () =>
+      existsSync(join(userConfigDir, 'Antigravity')) || existsSync(join(home, '.gemini', 'antigravity')),
+    ),
+    // ~/.gemini also exists for Antigravity users, so look for Gemini CLI itself.
+    jsonClient('Gemini CLI', join(home, '.gemini', 'settings.json'), 'mcpServers', server, () =>
+      existsSync(join(home, '.gemini', 'settings.json')) || hasCommand('gemini'),
+    ),
     {
       name: 'Codex CLI',
       path: join(home, '.codex', 'config.toml'),
@@ -95,14 +134,44 @@ function clients() {
         return existsSync(dirname(this.path))
       },
       configured() {
-        return existsSync(this.path) && /\[mcp_servers\.engram\]/.test(readFileSync(this.path, 'utf8'))
+        const blocks = existsSync(this.path) ? readFileSync(this.path, 'utf8').match(CODEX_BLOCK) : null
+        if (!blocks) return false
+        const text = blocks.join('')
+        if (/--key=|token=|engram-walrus@0\.1/.test(text)) return KEY_INSIDE
+        return isWin && /^\s*command\s*=\s*"npx"/m.test(text) ? WIN_NPX : true
       },
       apply() {
-        const prev = existsSync(this.path) ? readFileSync(this.path, 'utf8') : ''
-        backupAndWrite(this.path, `${prev.replace(/\s*$/, '\n')}\n[mcp_servers.engram]\ncommand = "npx"\nargs = ["-y", "engram-walrus"]\n`)
+        const rest = (existsSync(this.path) ? readFileSync(this.path, 'utf8') : '').replace(CODEX_BLOCK, '').trimEnd()
+        const block = `[mcp_servers.engram]\ncommand = ${JSON.stringify(server.command)}\nargs = [${server.args.map((a) => JSON.stringify(a)).join(', ')}]\n`
+        backupAndWrite(this.path, `${rest ? `${rest}\n\n` : ''}${block}`)
       },
     },
   ]
+}
+
+/** Offers to remove old folder-only Claude Code entries, which would otherwise win in those folders. */
+async function fixClaudeFolders({ ask, dryRun }) {
+  const stale = (claudeConfig()?.folders || []).filter((f) => f.state !== true)
+  const here = stale.filter((f) => existsSync(f.dir))
+  const gone = stale.filter((f) => !existsSync(f.dir) && f.state === KEY_INSIDE)
+  if (here.length) {
+    say(`Claude Code: ${here.length === 1 ? 'a folder has its' : `${here.length} folders have their`} own old Engram entry, used there instead of the new one:`)
+    for (const f of here) say(`  ${f.dir} (${f.state})`)
+    if (dryRun) say('• Claude Code: would remove those folder entries')
+    else if (await ask(`Remove ${here.length === 1 ? 'that folder entry' : 'those folder entries'}?`)) {
+      for (const f of here) {
+        try {
+          execSync('claude mcp remove engram -s local', { cwd: f.dir, stdio: 'ignore' })
+          say(`✓ Claude Code: removed the old entry from ${f.dir}`)
+        } catch (e) {
+          say(`✗ ${f.dir}: ${e.message.split('\n')[0]}`)
+        }
+      }
+    }
+  }
+  if (gone.length) {
+    say(`Claude Code: ${gone.length} deleted folder${gone.length === 1 ? ' still lists' : 's still list'} an old Engram entry with a key inside (in ~/.claude.json). If that key may still work, revoke it on the dashboard Keys page.`)
+  }
 }
 
 const RULES_START = '<!-- engram:start -->'
@@ -154,7 +223,7 @@ export async function init({ yes = false, dryRun = false, signedIn = false }) {
       say(`✓ ${c.name}: already set up`)
       continue
     }
-    const verb = state === 'stale' ? 'Replace the old Engram entry (it has a key inside) in' : 'Add Engram to'
+    const verb = state ? `Replace the old Engram entry (${state}) in` : 'Add Engram to'
     if (dryRun) {
       say(`• ${c.name}: would ${verb[0].toLowerCase() + verb.slice(1)} ${c.path}`)
       continue
@@ -169,6 +238,7 @@ export async function init({ yes = false, dryRun = false, signedIn = false }) {
     }
   }
   if (found.some((c) => c.name === 'Claude Code')) {
+    await fixClaudeFolders({ ask, dryRun })
     if (dryRun) say('• Claude Code: would offer memory rules in ~/.claude/CLAUDE.md and a session-start recall hook')
     else {
       const rules = await ask('Add the Engram memory rules to ~/.claude/CLAUDE.md so Claude saves decisions on its own?')

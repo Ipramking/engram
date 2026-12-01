@@ -1,18 +1,56 @@
 // Engram MCP core (published package). Wraps Walrus Memory with personal/team
-// scope + typed capture rules. Real writes go through the official memwal bridge
-// (resolved from this package's own dependency); MemWalMock for offline.
+// scope + typed capture rules. The everyday path is Engram cloud over HTTPS and needs no other
+// packages. Direct Walrus mode runs the official MemWal bridge, fetched by npx on first use.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { createRequire } from 'node:module'
+import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MemWalMock } from '@mysten-incubation/memwal'
 
-// Resolve the memwal-mcp bin via the package's main export (only "." is exported).
-export function memwalBinUrl() {
-  const idx = import.meta.resolve('@mysten-incubation/memwal-mcp')
-  return new URL('./bin/memwal-mcp.js', idx)
+export const VERSION = createRequire(import.meta.url)('./package.json').version
+
+// The MemWal bridge version this package is tested with. It is not a dependency, so installing
+// engram-walrus stays small; only direct Walrus mode downloads it.
+export const MEMWAL_MCP = '@mysten-incubation/memwal-mcp@0.0.11'
+
+/** How to start the MemWal bridge: a copy installed next to this package, otherwise npx. */
+export function memwalCommand(args = []) {
+  try {
+    const bin = fileURLToPath(new URL('./bin/memwal-mcp.js', import.meta.resolve('@mysten-incubation/memwal-mcp')))
+    if (existsSync(bin)) return { command: process.execPath, args: [bin, ...args], local: true }
+  } catch {
+    /* not installed: use npx */
+  }
+  // Node can't spawn npx.cmd directly on Windows; cmd /c can.
+  return platform() === 'win32'
+    ? { command: 'cmd', args: ['/c', 'npx', '-y', MEMWAL_MCP, ...args], local: false }
+    : { command: 'npx', args: ['-y', MEMWAL_MCP, ...args], local: false }
 }
+
+// Same list as the hosted API (api/_lib/security.ts), checked here first so a key never leaves
+// the device. scripts/secret-patterns-test.mjs runs both lists against the same samples.
+const SECRET_PATTERNS = [
+  /\b(sk-[a-zA-Z0-9_-]{20,}|gsk_[a-zA-Z0-9_-]{20,})\b/,
+  /\b(sk|rk)_(live|test)_[A-Za-z0-9]{20,}\b/,
+  /\bFLWSECK(_TEST)?-[A-Za-z0-9]{20,}/,
+  /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/,
+  /\bnpm_[A-Za-z0-9]{36}\b/,
+  /\bhf_[A-Za-z0-9]{30,}\b/,
+  /\bAIza[0-9A-Za-z_-]{35}\b/,
+  /\bGOCSPX-[A-Za-z0-9_-]{20,}/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bnapi_[a-z0-9]{40,}\b/,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/,
+  /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/,
+  /\beng_(usr|team|live)_[A-Za-z0-9_.-]{16,}/,
+  /\bsuiprivkey1[a-z0-9]{45,}\b/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----/,
+  /\b(sbp_[a-zA-Z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/,
+  /\bxox[baprs]-[0-9a-zA-Z-]{15,}\b/,
+  /\b(postgres(ql)?|mysql|mariadb|mongodb(\+srv)?|redis|rediss|amqps?):\/\/[^\s:/@]+:[^\s@/]{3,}@/,
+]
+export const findSecret = (text) => SECRET_PATTERNS.some((re) => re.test(String(text ?? '')))
 
 export const TYPES = ['decision', 'config', 'gotcha', 'person', 'preference', 'plan']
 export const nsFor = (scope, code) => (scope === 'team' ? `team:${code || 'default'}` : 'me')
@@ -129,36 +167,69 @@ export function cloudBackend({ apiKey, hostUrl = 'https://engram-pearl.vercel.ap
   }
 }
 
+const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'what', 'when', 'where', 'which', 'who', 'how', 'are', 'was', 'our', 'you', 'your', 'this', 'that', 'does', 'did'])
+const words = (t) => (String(t).toLowerCase().replace(/^\[[a-z]+\]\s*/, '').match(/[a-z0-9]{3,}/g) || []).filter((w) => !STOP_WORDS.has(w))
+
+/** In-memory store for --mock and offline use. Recall ranks by shared words; nothing persists. */
 export function mockBackend() {
-  const cache = new Map()
-  const get = (ns) => { if (!cache.has(ns)) cache.set(ns, MemWalMock.create({ namespace: ns })); return cache.get(ns) }
+  const spaces = new Map()
+  let seq = 0
   return {
     kind: 'mock',
-    async remember(ns, text) { const j = await get(ns).rememberAndWait(text); return j?.blob_id },
-    async recall(ns, query) { const r = await get(ns).recall({ query, topK: 10, maxDistance: 0.95 }); return (r.results ?? r).map((x) => ({ text: x.text, blobId: x.blob_id })) },
+    async remember(ns, text) {
+      const blobId = `mock_${++seq}`
+      spaces.set(ns, [{ text, blobId }, ...(spaces.get(ns) || [])])
+      return blobId
+    },
+    async recall(ns, query) {
+      const q = words(query)
+      return (spaces.get(ns) || [])
+        .map((m, i) => ({ m, i, score: words(m.text).filter((w) => q.some((x) => x.startsWith(w) || w.startsWith(x))).length }))
+        .filter((r) => r.score > 0)
+        .sort((a, b) => b.score - a.score || a.i - b.i)
+        .slice(0, 10)
+        .map(({ m }) => ({ text: m.text, blobId: m.blobId }))
+    },
   }
 }
 
 export function bridgeBackend() {
-  const bin = fileURLToPath(memwalBinUrl())
-  const child = spawn(process.execPath, [bin], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env }, cwd: homedir() })
+  const { command, args } = memwalCommand()
+  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env }, cwd: homedir() })
   let buf = ''
   const pending = new Map()
+  let stopped = null
+  // If the bridge can't start or quits, fail the waiting calls instead of hanging them.
+  const stop = (why) => {
+    stopped ||= new Error(`The Walrus bridge (${MEMWAL_MCP}) ${why}. Check \`npx engram-walrus login --walrus\`, or use Engram cloud: \`npx engram-walrus login\`.`)
+    for (const p of pending.values()) p.reject(stopped)
+    pending.clear()
+  }
+  child.on('error', (e) => stop(`could not start (${e.code || e.message})`))
+  child.on('exit', (code) => stop(`stopped (exit code ${code})`))
+  child.stdin.on('error', () => {})
   child.stdout.on('data', (d) => {
     buf += d.toString(); let i
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1)
       if (!line) continue; let m; try { m = JSON.parse(line) } catch { continue }
-      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) }
+      if (m.id && pending.has(m.id)) { pending.get(m.id).resolve(m); pending.delete(m.id) }
     }
   })
   child.stderr.on('data', () => {})
   let idc = 0
-  const call = (method, params) => { const id = 'b' + ++idc; const p = new Promise((r) => pending.set(id, r)); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); return p }
+  const call = (method, params) => {
+    if (stopped) return Promise.reject(stopped)
+    const id = 'b' + ++idc
+    const p = new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    return p
+  }
   const ready = (async () => {
-    await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'engram-walrus', version: '0.2.0' } })
+    await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'engram-walrus', version: VERSION } })
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n')
   })()
+  ready.catch(() => {}) // surfaced by the first tool call, not as an unhandled rejection
   const isFlap = (t) => /\b401\b|\b503\b|AUTH_REJECTED|unauthorized|not signed in|upstream|unavailable/i.test(t)
   const tool = async (name, args) => {
     await ready
@@ -250,7 +321,7 @@ export function createEngram({ backend, lockNamespace = null, apiKey, hostUrl, r
     const scopeLabel = scoped ? 'team' : args.scope || 'personal'
     if (name === 'engram_remember') {
       // Local secret scanning defense
-      if (/(?:ghp_[A-Za-z0-9_]{36}|sk-[A-Za-z0-9_-]{32,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:xoxb|xoxp)-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/.test(String(args.text))) {
+      if (findSecret(args.text)) {
         throw new Error('Security rejection: memory contains sensitive credential or private key.')
       }
       const isMock = activeBackend.kind === 'mock'

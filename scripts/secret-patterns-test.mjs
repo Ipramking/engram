@@ -77,5 +77,15 @@ await test('log redaction hides every detected kind', () => {
   }
 })
 
+// The npm package checks on the device first, so a key never leaves it; its list must match.
+console.log('\n[4] The npm package refuses the same secrets on the device')
+const { findSecret } = await import('../packages/engram-mcp/core.mjs')
+await test('every kind the server refuses is refused by the package too', () => {
+  for (const [kind, secret] of Object.entries(SECRETS)) assert.equal(findSecret(`Remember this: ${secret} for checkout.`), true, `${kind} missed by the package`)
+})
+await test('notes about secrets are allowed by the package too', () => {
+  for (const note of HARMLESS) assert.equal(findSecret(note), false, `package false alarm: ${note}`)
+})
+
 console.log(`\nTotal tests: ${passed + failed} | Passed: ${passed} | Failed: ${failed}`)
 process.exitCode = failed ? 1 : 0

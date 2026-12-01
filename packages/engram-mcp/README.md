@@ -17,10 +17,12 @@ npx engram-walrus init     # adds Engram to the AI apps on this computer (asks f
 npx engram-walrus doctor   # checks the key, server, scope and today's usage
 ```
 
-`init` looks for Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI and Codex. It asks before
-changing each one, keeps a `.engram-backup` of every config it edits, and replaces older Engram entries that used
-pasted keys. For Claude Code it can also add memory rules to `~/.claude/CLAUDE.md` and a session-start hook that
-runs `npx -y engram-walrus brief`. Use `--dry-run` to preview or `--yes` to accept everything.
+`init` looks for Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Antigravity, Gemini CLI and Codex. It asks
+before changing each one, keeps a `.engram-backup` of every config it edits, and replaces older Engram entries that
+used pasted keys. On Windows it writes the `cmd /c npx` form, because apps there can't start `npx` directly. For
+Claude Code it also finds old folder-only entries (they win over the user-wide one in that folder) and offers to
+remove them, and it can add memory rules to `~/.claude/CLAUDE.md` and a session-start hook that runs
+`npx -y engram-walrus brief`. Use `--dry-run` to preview or `--yes` to accept everything.
 
 ## Manual setup
 
@@ -30,6 +32,9 @@ After `login`, any MCP app can use this entry. It contains no secret:
 { "mcpServers": { "engram": { "command": "npx", "args": ["-y", "engram-walrus"] } } }
 ```
 
+On Windows, use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "engram-walrus"]` (and
+`claude mcp add engram -s user -- cmd /c npx -y engram-walrus` for Claude Code).
+
 | App | Where |
 | --- | --- |
 | Claude Code | `claude mcp add engram -s user -- npx -y engram-walrus` |
@@ -37,6 +42,7 @@ After `login`, any MCP app can use this entry. It contains no secret:
 | Cursor | `~/.cursor/mcp.json` |
 | VS Code | `.vscode/mcp.json`, as `{ "servers": { "engram": { "type": "stdio", "command": "npx", "args": ["-y", "engram-walrus"] } } }` |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+| Antigravity | `~/.gemini/config/mcp_config.json` |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Codex | `~/.codex/config.toml`, as `[mcp_servers.engram]` with `command = "npx"`, `args = ["-y", "engram-walrus"]` |
 
@@ -97,7 +103,9 @@ reached the tool returns a readable error instead of failing silently.
 ## Advanced: direct Walrus
 
 `npx engram-walrus login --walrus` signs in to Walrus Memory itself (MemWal) instead of Engram, for running the
-server against your own Walrus account. Most people don't need this.
+server against your own Walrus account; `logout --walrus` signs out. Most people don't need this, so the MemWal
+bridge (`@mysten-incubation/memwal-mcp`) isn't bundled: npx downloads it the first time you use this mode, which
+keeps the everyday install to this one small package.
 
 ## License
 

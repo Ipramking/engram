@@ -1,7 +1,8 @@
-// Automated test suite for engram-walrus package (v0.4.0)
+// Automated test suite for the engram-walrus package
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import {
   createEngram,
   cloudBackend,
@@ -12,6 +13,7 @@ import {
 } from './core.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
+const PKG_VERSION = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8')).version
 
 function assert(condition, message) {
   if (!condition) {
@@ -196,7 +198,8 @@ async function runTests() {
   const initResp = responses.find((r) => r.id === 1)
   assert(initResp, 'Received initialize response')
   assert(initResp.result.serverInfo.name === 'engram-walrus', 'Server name matches engram-walrus')
-  assert(initResp.result.serverInfo.version === '0.4.0', 'Server version is 0.4.0')
+  assert(initResp.result.serverInfo.version === PKG_VERSION, `Server version is ${PKG_VERSION}`)
+  assert(initResp.result.protocolVersion === '2025-06-18', 'No requested version: answers with the newest supported one')
 
   const toolsListResp = responses.find((r) => r.id === 3)
   assert(toolsListResp && toolsListResp.result.tools.length === 3, 'Received 3 tools via stdio')
@@ -213,7 +216,9 @@ async function runTests() {
   helpChild.stderr.on('data', (d) => { helpStderr += d.toString() })
   const helpExitCode = await new Promise((resolve) => helpChild.on('exit', resolve))
   assert(helpExitCode === 0, '--help exited with 0')
-  assert(helpStderr.includes('Engram Walrus MCP Server v0.4.0'), '--help prints v0.4.0')
+  assert(helpStderr.includes(`Engram Walrus MCP Server v${PKG_VERSION}`), `--help prints v${PKG_VERSION}`)
+  assert(!helpStderr.includes('--room'), '--help no longer lists the unused --room option')
+  assert(helpStderr.includes('init --dry-run') && helpStderr.includes('brief'), '--help lists init options and brief')
   assert(helpStderr.includes('--key=<eng_...>'), '--help documents --key flag')
   assert(helpStderr.includes('--mock'), '--help documents --mock flag')
 
