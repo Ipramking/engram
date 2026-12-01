@@ -308,8 +308,10 @@ export default async function handler(req: any, res: any) {
   }
 
   // After initialize, 2025-06-18 clients repeat the agreed version in this header; refuse ones we don't speak.
+  // The initialize request itself is where the version gets agreed, so its header is not checked.
   const headerVersion = String(req.headers?.["mcp-protocol-version"] || "");
-  if (/^\d{4}-\d{2}-\d{2}$/.test(headerVersion) && !SUPPORTED_PROTOCOL_VERSIONS.includes(headerVersion)) {
+  const isInitialize = (Array.isArray(req.body) ? req.body : [req.body]).some((m: any) => m?.method === "initialize");
+  if (!isInitialize && /^\d{4}-\d{2}-\d{2}$/.test(headerVersion) && !SUPPORTED_PROTOCOL_VERSIONS.includes(headerVersion)) {
     return res.status(400).json({
       jsonrpc: "2.0",
       error: { code: -32600, message: `Unsupported MCP protocol version ${headerVersion}. Supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")}` },

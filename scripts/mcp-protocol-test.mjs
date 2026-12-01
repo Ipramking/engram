@@ -52,6 +52,12 @@ await test('refuses an unsupported MCP-Protocol-Version header with 400', async 
   assert.equal(ok.status, 200)
   assert.equal(ok.json.result.tools.length, 8)
 })
+await test('initialize is answered even when its header names a version we do not speak', async () => {
+  const body = { jsonrpc: '2.0', id: 4, method: 'initialize', params: { protocolVersion: '2099-01-01', capabilities: {}, clientInfo: { name: 't', version: '1' } } }
+  const r = await post(body, { 'mcp-protocol-version': '2099-01-01' })
+  assert.equal(r.status, 200)
+  assert.equal(r.json.result.protocolVersion, '2025-06-18')
+})
 
 console.log('\n[2] Notifications and invalid messages')
 await test('notifications get 202 and no body, whatever the method', async () => {
